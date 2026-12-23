@@ -1,0 +1,75 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="DualAudio $(BuildVersion)" Manufacturer="DOMC" Version="$(NumericVersion)"
+           UpgradeCode="D27B523A-C555-4256-9508-9C6FE7EE0301" Scope="perUser" InstallerVersion="500">
+    <SummaryInformation Description="DualAudio $(BuildVersion) (Windows x64)" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="medium" />
+    <!-- Opt out of WiX 5 automatic major upgrades: no implicit removal of older releases. -->
+    <Upgrade Id="D27B523A-C555-4256-9508-9C6FE7EE0301">
+      <UpgradeVersion Minimum="0.0.0" Property="RELATEDVERSIONS" OnlyDetect="yes" />
+    </Upgrade>
+
+    <!-- Version-specific, fixed destination. An unrelated archive or older install must never be replaced. -->
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="AppDir" Name="DualAudio App $(BuildVersion)" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <Property Id="OCCUPIED" Secure="yes">
+      <DirectorySearch Id="ExistingAppDir" Path="[LocalAppDataFolder]DualAudio App $(BuildVersion)" Depth="0" />
+    </Property>
+    <Property Id="EXISTINGLINK" Secure="yes">
+      <DirectorySearch Id="ExistingMenu" Path="[ProgramMenuFolder]" Depth="0">
+        <FileSearch Id="ExistingShortcut" Name="DualAudio $(BuildVersion).lnk" />
+      </DirectorySearch>
+    </Property>
+    <Property Id="ADDSTARTMENU" Value="1" Secure="yes" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Launch Condition="Installed OR (VersionNT64 AND NOT ALLUSERS)" Message="Use Windows x64 and install for your own user account." />
+    <Launch Condition="Installed OR NOT OCCUPIED" Message="The destination folder already exists. Move your files to a safe location or uninstall the previous copy first." />
+    <Launch Condition="Installed OR NOT ADDSTARTMENU OR NOT EXISTINGLINK" Message="A shortcut with this name already exists. Keep it safe before installing." />
+
+    <Feature Id="Application" Title="DualAudio" Level="1">
+      <Component Directory="AppDir" Guid="$(AppComponentCode)" Id="ApplicationFiles">
+        <File Id="AppExe" Source="$(PayloadDir)\DualAudio.exe" />
+        <File Id="Notices" Source="$(PayloadDir)\THIRD-PARTY-NOTICES.txt" />
+        <File Id="HelpText" Source="$(PayloadDir)\DualAudio-Help.txt" />
+        <RegistryValue Root="HKCU" Key="Software\DOMC\DualAudio\Installer\$(BuildVersion)" Name="App" Type="integer" Value="1" KeyPath="yes" />
+        <RemoveFolder Id="RemoveAppDirIfEmpty" On="uninstall" />
+      </Component>
+      <Component Directory="ProgramMenuFolder" Guid="*" Id="MenuLink" Condition="ADDSTARTMENU">
+        <Shortcut Id="MenuShortcut" Name="DualAudio $(BuildVersion)" Target="[AppDir]DualAudio.exe" WorkingDirectory="AppDir" />
+        <RegistryValue Root="HKCU" Key="Software\DOMC\DualAudio\Installer\$(BuildVersion)" Name="Menu" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </Feature>
+    <UIRef Id="WixUI_Common" />
+    <UI>
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="UserExit" />
+      <DialogRef Id="ExitDialog" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Segoe UI" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="9" Bold="yes" />
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Segoe UI" Size="9" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+      <Dialog Id="Confirm" Width="305" Height="128" Title="[ProductName]">
+        <Control Id="Description" Type="Text" X="13" Y="10" Width="279" Height="51"
+                 Text="Install [ProductName] for the current Windows user? Files will be placed in [AppDir]. Installation does not start the app or change any audio devices." />
+        <Control Id="Menu" Type="CheckBox" X="13" Y="67" Width="275" Height="16" Property="ADDSTARTMENU" CheckBoxValue="1" Text="Add a Start menu shortcut" />
+        <Control Id="Install" Type="PushButton" X="147" Y="100" Width="69" Height="17" Default="yes" Text="Install">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="222" Y="100" Width="69" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
+    </UI>
+    <InstallUISequence>
+      <Show Dialog="Confirm" Before="ProgressDlg" Condition="NOT Installed" />
+    </InstallUISequence>
+
+  </Package>
+</Wix>

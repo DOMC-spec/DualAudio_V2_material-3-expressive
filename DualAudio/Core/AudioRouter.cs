@@ -1,108 +1,162 @@
-﻿using System;
-using System.Collections.Generic;
-using NAudio.Wave;
-using NAudio.Wave.SampleProviders;
-using NAudio.CoreAudioApi;
+namespace DualAudio.Core;
 
-namespace DualAudio.Core
+/// <summary>One loopback source feeding zero or more independent software copies.</summary>
+public sealed partial class AudioRouter : IDisposable
 {
-    public class AudioRouter : IDisposable
+    internal static readonly StringComparer IdComparer = StringComparer.OrdinalIgnoreCase;
+    private readonly IAudioBackend _backend;
+    private readonly object _lifecycle = new();
+    private Session? _session;
+    private bool _disposed;
+
+    private readonly SynchronizationContext _owner;
+    internal event Action<string?, string>? RuntimeFault;
+
+    public AudioRouter() : this(new WasapiAudioBackend(),
+        new System.Windows.Threading.DispatcherSynchronizationContext(System.Windows.Threading.Dispatcher.CurrentDispatcher)) { }
+    public AudioRouter(IAudioBackend backend) : this(backend, SynchronizationContext.Current ?? new SynchronizationContext()) { }
+    public AudioRouter(IAudioBackend backend, SynchronizationContext owner) => (_backend, _owner) = (backend, owner);
+
+    public RouteResult StartRouting(string? sourceId, IEnumerable<RouteTarget> targets)
     {
-        private WasapiLoopbackCapture _capture;
-        private List<WasapiOut> _outputs = new List<WasapiOut>();
-        private List<BufferedWaveProvider> _buffers = new List<BufferedWaveProvider>();
-
-        // Словарь для хранения контроллеров громкости по ID устройства
-        private Dictionary<string, VolumeSampleProvider> _volumeProviders = new Dictionary<string, VolumeSampleProvider>();
-
-        public void StartRouting(List<MMDevice> targetDevices)
+        lock (_lifecycle)
         {
-            StopRouting();
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            EndSession();
+            if (string.IsNullOrWhiteSpace(sourceId))
+                return new(false, [], "Источник недоступен.");
 
-            _capture = new WasapiLoopbackCapture();
-
-            using var enumerator = new MMDeviceEnumerator();
-            var defaultDevice = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-            string defaultDeviceId = defaultDevice.ID;
-
-            foreach (var device in targetDevices)
-            {
-                if (device == null || device.ID == defaultDeviceId) continue;
-
-                var provider = new BufferedWaveProvider(_capture.WaveFormat)
-                {
-                    DiscardOnBufferOverflow = true,
-                    BufferDuration = TimeSpan.FromMilliseconds(100)
-                };
-                _buffers.Add(provider);
-
-                var volProvider = new VolumeSampleProvider(provider.ToSampleProvider())
-                {
-                    Volume = 1.0f // Громкость по умолчанию
-                };
-                _volumeProviders[device.ID] = volProvider;
-
-                var output = new WasapiOut(device, AudioClientShareMode.Shared, false, 50);
-                output.Init(volProvider); // на вывод звук с измененной громкостью
-                _outputs.Add(output);
-            }
-
-            foreach (var output in _outputs)
-            {
-                output.Play();
-            }
-
-            _capture.DataAvailable += (s, e) =>
-            {
-                foreach (var buffer in _buffers)
-                {
-                    buffer.AddSamples(e.Buffer, 0, e.BytesRecorded);
-                }
-            };
-
-            _capture.StartRecording();
-        }
-
-        // метод для изменения громкости
-        public void SetVolume(MMDevice device, double volumePercent)
-        {
-            if (device == null) return;
-
+            var results = new List<TargetResult>();
+            var seen = new HashSet<string>(IdComparer);
             try
             {
-                // 1. Управляем громкостью самого устройства в микшере Windows напрямую
-                // Это сработает для Гарнитуры 1, даже если она устройство по умолчанию
-                device.AudioEndpointVolume.MasterVolumeLevelScalar = (float)(volumePercent / 100.0);
+                foreach (var target in targets)
+                {
+                    if (string.IsNullOrWhiteSpace(target.Id)) results.Add(new(target.Id, TargetState.Invalid));
+                    else if (IdComparer.Equals(sourceId, target.Id)) results.Add(new(target.Id, TargetState.ExcludedSource));
+                    else if (!seen.Add(target.Id)) results.Add(new(target.Id, TargetState.Duplicate));
+                    else
+                    {
+                        _session ??= new Session(sourceId, _backend.OpenSource(sourceId), QueueFault);
+                        results.Add(_session.OpenCopy(target));
+                    }
+                }
+                if (_session is null || _session.Copies.Count == 0)
+                {
+                    EndSession();
+                    return new(false, results.AsReadOnly(), "Ни один дополнительный выход не запущен.");
+                }
+                _session.Start();
+                return new(true, results.AsReadOnly());
             }
-            catch
+            catch (Exception ex)
             {
-                // Игнорируем возможные системные ограничения драйвера
-            }
-
-            // 2. Если устройство управляется через наш программный буфер, меняем громкость и там тоже
-            if (_volumeProviders.TryGetValue(device.ID, out var provider))
-            {
-                provider.Volume = (float)(volumePercent / 100.0);
+                EndSession();
+                var stopped = results.Select(t => t.State == TargetState.Running
+                    ? new TargetResult(t.Id, TargetState.Failed, "Источник не запущен.") : t).ToArray();
+                return new(false, stopped, $"Не удалось запустить источник: {ex.Message}");
             }
         }
+    }
 
-        public void StopRouting()
+    public void SetGain(string targetId, double gain)
+    {
+        lock (_lifecycle)
         {
-            _capture?.StopRecording();
-            _capture?.Dispose();
-            _capture = null;
+            if (_session is not null && _session.Copies.TryGetValue(targetId, out var copy))
+                copy.SetGain(ClampGain(gain));
+        }
+    }
 
-            foreach (var output in _outputs)
+    public void StopRouting() { lock (_lifecycle) EndSession(); }
+
+    public void Dispose()
+    {
+        lock (_lifecycle)
+        {
+            _disposed = true;
+            EndSession();
+        }
+    }
+
+    private void EndSession()
+    {
+        var old = _session;
+        _session = null;
+        old?.Dispose();
+    }
+
+    private static float ClampGain(double value) => (float)(double.IsNaN(value) ? 0 : Math.Clamp(value, 0, 1));
+    private static void Release(IDisposable? resource)
+    {
+        try { resource?.Dispose(); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("Audio cleanup: {0}", ex.Message); }
+    }
+
+    private sealed partial class Session(string sourceId, IAudioSource source, Action<Session, string?, IAudioCopy?, string> queueFault) : IDisposable
+    {
+        public string SourceId { get; } = sourceId;
+        public Dictionary<string, IAudioCopy> Copies { get; } = new(IdComparer);
+        // Packet callbacks never acquire the lifecycle lock. Driver disposal can join a callback.
+        private readonly object _packets = new();
+        private bool _accepting;
+
+        public TargetResult OpenCopy(RouteTarget target)
+        {
+            IAudioCopy? copy = null;
+            StreamWatch? watch = null;
+            try
             {
-                output.Stop();
-                output.Dispose();
+                copy = source.OpenCopy(target.Id);
+                var opened = copy;
+                watch = new(copy, error => queueFault(this, target.Id, opened, error));
+                copy.SetGain(ClampGain(target.Gain));
+                copy.SetDelay(CompensationDelayProvider.NormalizeMilliseconds(target.DelayMilliseconds));
+                copy.Play();
+                lock (_packets) { Copies.Add(target.Id, copy); _watches.Add(target.Id, watch); }
+                return new(target.Id, TargetState.Running);
             }
-
-            _outputs.Clear();
-            _buffers.Clear();
-            _volumeProviders.Clear();
+            catch (Exception ex)
+            {
+                watch?.Dispose();
+                Release(copy);
+                return new(target.Id, TargetState.Failed, ex.Message);
+            }
         }
 
-        public void Dispose() => StopRouting();
+        public void Start()
+        {
+            _sourceWatch = new(source, error => queueFault(this, null, null, error));
+            lock (_packets) _accepting = true;
+            source.DataAvailable += SendPacket;
+            source.Start();
+        }
+
+        private void SendPacket(ReadOnlySpan<byte> data)
+        {
+            lock (_packets)
+            {
+                if (!_accepting) return;
+                foreach (var (id, copy) in Copies)
+                {
+                    var watch = _watches[id];
+                    if (watch.Failed) continue;
+                    try { copy.Write(data); }
+                    catch (Exception ex) { watch.Report(ex); }
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_packets) _accepting = false;
+            _sourceWatch?.Dispose();
+            foreach (var watch in _watches.Values) watch.Dispose();
+            _watches.Clear();
+            source.DataAvailable -= SendPacket;
+            Release(source);
+            foreach (var copy in Copies.Values) Release(copy);
+            Copies.Clear();
+        }
     }
 }

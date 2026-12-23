@@ -1,32 +1,33 @@
-﻿using System.Collections.Generic;
-using System.Linq;
 using NAudio.CoreAudioApi;
 
-namespace DualAudio.Core
+namespace DualAudio.Core;
+
+public sealed class AudioDeviceModel
 {
-    public class AudioDeviceModel
+    public required string Name { get; init; }
+    public required string Id { get; init; }
+    public override string ToString() => Name;
+}
+
+public static class AudioManager
+{
+    public static string? GetDefaultOutputId()
     {
-        public string Name { get; set; }
-        public string Id { get; set; }
-        public MMDevice Device { get; set; }
-        public override string ToString() => Name;
+        using var enumerator = new MMDeviceEnumerator();
+        if (!enumerator.HasDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia)) return null;
+        using var endpoint = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        return endpoint.ID;
     }
 
-    public static class AudioManager
+    public static List<AudioDeviceModel> GetActiveOutputDevices()
     {
-        public static List<AudioDeviceModel> GetActiveOutputDevices()
+        using var enumerator = new MMDeviceEnumerator();
+        using var endpoints = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
+        var result = new List<AudioDeviceModel>();
+        foreach (var endpoint in endpoints)
         {
-            var enumerator = new MMDeviceEnumerator();
-
-            // только активные устройства вывода
-            var endpoints = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
-
-            return endpoints.Select(e => new AudioDeviceModel
-            {
-                Name = e.FriendlyName,
-                Id = e.ID,
-                Device = e
-            }).ToList();
+            using (endpoint) result.Add(new() { Id = endpoint.ID, Name = endpoint.FriendlyName });
         }
+        return result;
     }
 }

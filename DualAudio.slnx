@@ -1,3 +1,8 @@
 <Solution>
+  <Project Path="DualAudio.Desktop.Tests/DualAudio.Desktop.Tests.csproj" />
+  <Project Path="DualAudio.Profiles.Tests/DualAudio.Profiles.Tests.csproj" />
+  <Project Path="DualAudio.Routing.Tests/DualAudio.Routing.Tests.csproj" />
+  <Project Path="DualAudio.Signal.Tests/DualAudio.Signal.Tests.csproj" />
+  <Project Path="DualAudio.UiSmoke/DualAudio.UiSmoke.csproj" />
   <Project Path="DualAudio/DualAudio.csproj" />
 </Solution>
