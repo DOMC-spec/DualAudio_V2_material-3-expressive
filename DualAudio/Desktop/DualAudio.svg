@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>DualAudio — two outputs, one sound</title>
+  <circle cx="128" cy="128" r="112" fill="#D27DA0"/>
+  <g transform="rotate(-35 128 128)">
+    <path d="M128 16 A112 112 0 0 1 128 240 A56 56 0 0 1 128 128 A56 56 0 0 0 128 16 Z" fill="#94365F"/>
+  </g>
+  <g transform="translate(95.88 82.13)" fill="#94365F">
+    <path d="M-22 0 C-22 -15 -19 -23 -8 -20 C3 -17 22 -8 22 0 C22 8 3 17 -8 20 C-19 23 -22 15 -22 0 Z"/>
+  </g>
+  <g transform="translate(160.12 173.87)" fill="#D27DA0">
+    <path d="M-22 0 C-22 -15 -19 -23 -8 -20 C3 -17 22 -8 22 0 C22 8 3 17 -8 20 C-19 23 -22 15 -22 0 Z"/>
+  </g>
+</svg>

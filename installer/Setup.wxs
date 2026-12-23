@@ -22,6 +22,8 @@
       </DirectorySearch>
     </Property>
     <Property Id="ADDSTARTMENU" Value="1" Secure="yes" />
+    <Icon Id="DualAudio.ico" SourceFile="$(sys.SOURCEFILEDIR)..\DualAudio\Desktop\DualAudio.ico" />
+    <Property Id="ARPPRODUCTICON" Value="DualAudio.ico" />
     <Property Id="ARPNOMODIFY" Value="1" />
     <Launch Condition="Installed OR (VersionNT64 AND NOT ALLUSERS)" Message="Use Windows x64 and install for your own user account." />
     <Launch Condition="Installed OR NOT OCCUPIED" Message="The destination folder already exists. Move your files to a safe location or uninstall the previous copy first." />
